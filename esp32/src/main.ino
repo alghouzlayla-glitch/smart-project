@@ -1,59 +1,118 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include <ArduinoJson.h>
 
-// --- 1. CONFIGURATION RÉSEAU & MQTT ---
-const char* ssid        = "Wokwi-GUEST";
-const char* password    = "";
+#define SIMULATION_MODE true  
+
+
+const char* ssid = "Wokwi-GUEST";
+const char* password = "";
+
 const char* mqtt_server = "broker.hivemq.com";
+const int mqtt_port = 1883;
+const char* mqtt_user = "";     
+const char* mqtt_pass = "";     
 
-// --- 2. BROCHES MATÉRIELLES (ESP32) ---
-const int TRIG_PIN   = 12;
-const int ECHO_PIN   = 14;
-const int LED_VERTE  = 2;
-const int LED_ORANGE = 4;
-const int LED_ROUGE  = 5;
 
-// --- 3. IDENTIFIANTS & TOPICS MQTT (Sujet 13) ---
-const char* bin_id          = "BIN_01";
-const char* topic_telemetry = "fstt/smartwaste/bin01/telemetry";
-const char* topic_status    = "fstt/smartwaste/bin01/status";
+const char* device_id = "BIN_01";
+const char* topic_telemetry = "kit-esp32/13/A/team13/telemetry";
+const char* topic_status    = "kit-esp32/13/A/team13/status";
+const char* topic_command   = "kit-esp32/13/A/team13/command";
 
-// Mode simulation : true = automatique | false = capteur HC-SR04 réel
-const bool SIMULATION_MODE = true;
-const float BIN_HEIGHT_CM  = 30.0;
+// Broches ESP32
+const int TRIG_PIN   = 5;
+const int ECHO_PIN   = 18;
+const int LED_GREEN  = 25;
+const int LED_ORANGE = 26;
+const int LED_RED    = 27;
+const int LED_REMOTE = 32; // LED commandée à distance depuis le Backend/React
+
+// Paramètres de la poubelle (en cm)
+const float BIN_HEIGHT_CM = 100.0;
 
 WiFiClient espClient;
 PubSubClient client(espClient);
-int simFillLevel = 0;
 
+unsigned long lastMsg = 0;
+int simFillLevel = 20;
+bool remoteLedOverride = false;
+
+// ===================== CONNEXION WI-FI =====================
 void setup_wifi() {
-  Serial.print("Connexion WiFi...");
+  delay(10);
+  Serial.println();
+  Serial.print("Connexion au Wi-Fi : ");
+  Serial.println(ssid);
+
   WiFi.begin(ssid, password);
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
   }
-  Serial.println(" OK !");
+  Serial.println("\nWi-Fi connecté ! IP : " + WiFi.localIP().toString());
 }
 
+// ===================== RÉCEPTION COMMANDE DISTANTE =====================
+void callback(char* topic, byte* payload, unsigned int length) {
+  String message;
+  for (unsigned int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+  message.trim();
+  Serial.print("Commande reçue [");
+  Serial.print(topic);
+  Serial.print("] : ");
+  Serial.println(message);
+
+  // Accepte soit "ON"/"OFF", soit un JSON {"led":"ON"} ou {"led":"OFF"}
+  String cmd = message;
+  cmd.toUpperCase();
+
+  if (cmd == "ON" || message.indexOf("\"ON\"") != -1 || message.indexOf("\"on\"") != -1) {
+    digitalWrite(LED_REMOTE, HIGH);
+    remoteLedOverride = true;
+    Serial.println("-> LED distante ALLUMÉE");
+  } else if (cmd == "OFF" || message.indexOf("\"OFF\"") != -1 || message.indexOf("\"off\"") != -1) {
+    digitalWrite(LED_REMOTE, LOW);
+    remoteLedOverride = false;
+    Serial.println("-> LED distante ÉTEINTE");
+  }
+}
+
+// ===================== RECONNEXION MQTT + LWT =====================
 void reconnect() {
   while (!client.connected()) {
-    Serial.print("Connexion MQTT...");
-    if (client.connect("ESP32_SmartWaste_01", topic_status, 1, true, "offline")) {
-      Serial.println(" OK !");
-      client.publish(topic_status, "online", true);
+    Serial.print("Connexion au broker MQTT...");
+    String clientId = "ESP32-Team13A-" + String(random(0xffff), HEX);
+
+    // Last Will Testament (LWT) : publie "offline" en cas de coupure brutale
+    bool connected;
+    if (strlen(mqtt_user) > 0) {
+      connected = client.connect(clientId.c_str(), mqtt_user, mqtt_pass, topic_status, 1, true, "offline");
     } else {
-      Serial.print(" Erreur rc=");
-      Serial.println(client.state());
-      delay(3000);
+      connected = client.connect(clientId.c_str(), topic_status, 1, true, "offline");
+    }
+
+    if (connected) {
+      Serial.println(" connecté !");
+      client.publish(topic_status, "online", true);
+      client.subscribe(topic_command);
+      Serial.print("Abonné à : ");
+      Serial.println(topic_command);
+    } else {
+      Serial.print(" échec, rc=");
+      Serial.print(client.state());
+      Serial.println(" -> nouvelle tentative dans 5s");
+      delay(5000);
     }
   }
 }
 
-int getFillPercentage() {
+// ===================== MESURE REMPLISSAGE =====================
+int readFillLevel() {
   if (SIMULATION_MODE) {
-    simFillLevel += 15;
-    if (simFillLevel > 100) simFillLevel = 0;
+    simFillLevel += random(5, 15);
+    if (simFillLevel > 100) simFillLevel = 10;
     return simFillLevel;
   } else {
     digitalWrite(TRIG_PIN, LOW);
@@ -64,44 +123,77 @@ int getFillPercentage() {
 
     long duration = pulseIn(ECHO_PIN, HIGH, 30000);
     float distance = duration * 0.034 / 2.0;
-    if (distance <= 0 || distance > BIN_HEIGHT_CM) return 0;
 
-    int pct = (int)(((BIN_HEIGHT_CM - distance) / BIN_HEIGHT_CM) * 100.0);
-    return constrain(pct, 0, 100);
+    if (distance <= 0 || distance > BIN_HEIGHT_CM) return 0;
+    int level = (int)(((BIN_HEIGHT_CM - distance) / BIN_HEIGHT_CM) * 100.0);
+    return constrain(level, 0, 100);
   }
 }
 
-void updateLEDs(int level) {
-  digitalWrite(LED_VERTE,  level < 50 ? HIGH : LOW);
-  digitalWrite(LED_ORANGE, (level >= 50 && level < 80) ? HIGH : LOW);
-  digitalWrite(LED_ROUGE,  level >= 80 ? HIGH : LOW);
+// ===================== GESTION DES LEDs LOCALES =====================
+String updateStatusLEDs(int fillLevel) {
+  digitalWrite(LED_GREEN, LOW);
+  digitalWrite(LED_ORANGE, LOW);
+  digitalWrite(LED_RED, LOW);
+
+  if (fillLevel < 50) {
+    digitalWrite(LED_GREEN, HIGH);
+    return "NORMAL";
+  } else if (fillLevel < 80) {
+    digitalWrite(LED_ORANGE, HIGH);
+    return "WARNING";
+  } else {
+    digitalWrite(LED_RED, HIGH);
+    return "CRITICAL";
+  }
 }
+
 
 void setup() {
   Serial.begin(115200);
+
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
-  pinMode(LED_VERTE, OUTPUT);
+  pinMode(LED_GREEN, OUTPUT);
   pinMode(LED_ORANGE, OUTPUT);
-  pinMode(LED_ROUGE, OUTPUT);
+  pinMode(LED_RED, OUTPUT);
+  pinMode(LED_REMOTE, OUTPUT);
 
   setup_wifi();
-  client.setServer(mqtt_server, 1883);
+  client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(callback);
 }
 
 void loop() {
-  if (!client.connected()) reconnect();
+  if (!client.connected()) {
+    reconnect();
+  }
   client.loop();
 
-  int fillLevel = getFillPercentage();
-  updateLEDs(fillLevel);
+  unsigned long now = millis();
+  if (now - lastMsg > 5000) { // Envoi toutes les 5 secondes
+    lastMsg = now;
 
-  String payload = "{\"binId\":\"" + String(bin_id) + 
-                   "\",\"fillLevel\":" + String(fillLevel) + 
-                   ",\"alert\":" + String(fillLevel >= 80 ? "true" : "false") + "}";
+    int fillLevel = readFillLevel();
+    String alertStatus = updateStatusLEDs(fillLevel);
 
-  Serial.println("MQTT -> " + payload);
-  client.publish(topic_telemetry, payload.c_str());
+    
+    StaticJsonDocument<256> doc;
+    doc["deviceId"] = device_id;
+    doc["timestamp"] = now / 1000;
+    doc["source"] = SIMULATION_MODE ? "simulated" : "real";
+    doc["fillLevel"] = fillLevel;
+    doc["alert"] = alertStatus;
+    doc["remoteLed"] = remoteLedOverride ? "ON" : "OFF";
 
-  delay(4000);
+    char buffer[256];
+    serializeJson(doc, buffer);
+
+    Serial.print("Publication [");
+    Serial.print(topic_telemetry);
+    Serial.print("] : ");
+    Serial.println(buffer);
+
+    client.publish(topic_telemetry, buffer);
+  }
 }
