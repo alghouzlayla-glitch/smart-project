@@ -6,7 +6,7 @@ const fake = {
     { _id: 'b1', binId: 'BIN-01', zoneId: 'z1', deviceId: 'esp32-01', threshold: 80, fillLevel: 45, source: 'simulated' },
     { _id: 'b2', binId: 'BIN-02', zoneId: 'z1', deviceId: 'esp32-01', threshold: 80, fillLevel: 88, source: 'simulated' }
   ],
-  users: [{ _id: 'u1', email: 'admin@etu.uae.ac.ma', role: 'ADMIN' }],
+  users: [{ _id: 'u1', email: 'admin@gmail.com', role: 'ADMIN' }],
   devices: [{ _id: 'd1', deviceId: 'esp32-01', zoneId: 'z1', status: 'online' }],
   alerts: [{ _id: 'a1', binId: 'BIN-02', message: 'Poubelle presque pleine', createdAt: new Date().toISOString() }],
   commands: [],
