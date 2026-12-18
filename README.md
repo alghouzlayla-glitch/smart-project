@@ -80,6 +80,10 @@ smart-project/
 ├── documentation/   # Rapports, diagrammes et captures (wokwi.png, terminal.mosquito.png)
 └── README.md
 ```
+---
+
+## Simulation Wokwi
+- Lien de la simulation : [Ouvrir le projet sur Wokwi](https://wokwi.com/projects/483750469898719233)
 
 ---
 
