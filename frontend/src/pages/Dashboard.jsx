@@ -118,7 +118,7 @@ export default function Dashboard() {
 
       <div className="grid">
         {data.bins.map(b => (
-          <div className="card" key={b._id}>
+          <div className={`card ${b.fillLevel >= b.threshold ? 'full' : ''}`} key={b._id}>
             <h3>{b.binId}</h3>
 
             <progress max="100" value={b.fillLevel} />
