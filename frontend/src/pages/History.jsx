@@ -7,12 +7,16 @@ export default function History() {
   const [emptyings, setEmptyings] = useState([]);
   const [error, setError] = useState('');
 
+  async function fetchHistory() {
+    return Promise.all([
+      api('/commands'),
+      api('/emptyings')
+    ]);
+  }
+
   async function loadHistory() {
     try {
-      const [commandData, emptyingData] = await Promise.all([
-        api('/commands'),
-        api('/emptyings')
-      ]);
+      const [commandData, emptyingData] = await fetchHistory();
 
       setCommands(commandData);
       setEmptyings(emptyingData);
@@ -23,7 +27,23 @@ export default function History() {
   }
 
   useEffect(() => {
-    loadHistory();
+    let active = true;
+
+    fetchHistory()
+      .then(([commandData, emptyingData]) => {
+        if (active) {
+          setCommands(commandData);
+          setEmptyings(emptyingData);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -70,3 +90,4 @@ export default function History() {
     </div>
   );
 }
+

@@ -6,9 +6,13 @@ export default function Stats() {
   const [stats, setStats] = useState([]);
   const [error, setError] = useState('');
 
+  async function fetchStats() {
+    return api('/stats/zones');
+  }
+
   async function loadStats() {
     try {
-      const data = await api('/stats/zones');
+      const data = await fetchStats();
       setStats(data);
       setError('');
     } catch (e) {
@@ -17,7 +21,22 @@ export default function Stats() {
   }
 
   useEffect(() => {
-    loadStats();
+    let active = true;
+
+    fetchStats()
+      .then((data) => {
+        if (active) {
+          setStats(data);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -42,3 +61,4 @@ export default function Stats() {
     </div>
   );
 }
+
