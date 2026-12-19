@@ -26,9 +26,71 @@ Système IoT complet de gestion intelligente des déchets urbains développé da
 - **Test Last Will (LWT) :** Passage automatique du statut à `online` au démarrage et à `offline` lors de la coupure vérifié.
 - **Documentation :** Captures des tests (`wokwi.png` et `terminal.mosquito.png`) ajoutées dans le dossier `documentation/`.
 
+### Travaux réalisés (Pôle Backend / Base de données — Membre 2)
+
+- **Backend Node.js / Express :**
+  - Création et configuration du serveur Express.
+  - Organisation du backend en plusieurs modules : configuration, contrôleurs, modèles, middleware, routes et services.
+  - Connexion à la base de données MongoDB avec Mongoose.
+  - Développement des routes API REST pour les zones, les poubelles, les dispositifs et les utilisateurs.
+  - Gestion des mesures, des alertes, des commandes et des opérations de vidage.
+  - Mise en place des statistiques par zone et du classement des poubelles par priorité de collecte.
+  - Mise en place de la journalisation des actions avec Audit.
+
+- **Authentification et sécurité :**
+  - Authentification avec JWT.
+  - Hachage des mots de passe avec bcrypt.
+  - Gestion des rôles `ADMIN` et `USER`.
+  - Protection des routes avec les middlewares d'authentification et d'autorisation.
+  - Vérification des accès selon les rôles avec Postman.
+
+- **Base de données MongoDB :**
+  - Mise en place des collections : `users`, `zones`, `devices`, `bins`, `measurements`, `alerts`, `commands`, `emptyings` et `auditlogs`.
+  - Création des index nécessaires aux recherches.
+  - Mise en place des index uniques sur `users.email` et `bins.binId`.
+  - Création de la collection Time Series `measurements`.
+  - Configuration du TTL pour conserver les mesures pendant 90 jours.
+  - Vérification des collections, des index et des données de test.
+  - Test de l'unicité des emails avec le résultat `E11000 duplicate key`.
+
+- **Intégration MQTT côté Backend :**
+  - Installation et configuration de MQTT.js.
+  - Mise en place du client MQTT dans le backend.
+  - Abonnement aux topics de télémétrie, de statut et d'accusé de réception.
+  - Enregistrement des mesures reçues dans MongoDB.
+  - Détection des dépassements de seuil et génération des alertes.
+  - Gestion des statuts `online` et `offline`.
+  - Préparation de l'envoi des commandes vers les dispositifs.
+
+### Travaux réalisés (Pôle Frontend — Membre 2)
+
+- Développement de l'application avec React et Vite.
+- Création des pages de connexion et du tableau de bord.
+- Affichage des poubelles, des mesures et des alertes.
+- Création de la page historique avec graphiques.
+- Création de la page des statistiques par zone.
+- Développement de la gestion CRUD des zones, poubelles, utilisateurs et dispositifs.
+- Création de la page des préférences utilisateur.
+- Gestion de l'affichage selon les rôles `ADMIN` et `USER`.
+- Connexion du frontend aux routes API du backend.
+
+### Tests et validations réalisés (Membre 2)
+
+- Vérification du démarrage du serveur Backend.
+- Vérification de la connexion MongoDB.
+- Tests des accès ADMIN et USER avec Postman.
+- Vérification des restrictions d'accès aux routes.
+- Vérification des collections et des index MongoDB.
+- Vérification des index uniques.
+- Vérification de la collection Time Series et du TTL de 90 jours.
+- Vérification des données de test dans MongoDB.
+- Vérification du code Frontend avec `npm run lint` : aucune erreur.
+- Compilation du Frontend avec `npm run build` : réussie.
+
 ### Prochaines étapes
-- **Backend, Base de données et Frontend :** Développement de l'API Node.js/Express, des modèles MongoDB, de l'authentification JWT/bcrypt et de l'interface React.
-- **Intégration matérielle (Phase finale) :** Câblage physique de l'ESP32, du capteur ultrason HC-SR04 et des LEDs, puis passage en mode réel (`SIMULATION_MODE = false`).
+- **Intégration finale Backend / MQTT :** Harmonisation des topics et des formats JSON avec le firmware ESP32 et validation de la communication avec le broker.
+- **Documentation technique :** Finalisation des diagrammes UML et du rapport du projet.
+- **Validation finale :** Tests complets du système et préparation de la démonstration.
 
 ---
 
@@ -65,6 +127,7 @@ Préfixe obligatoire : `kit-esp32/13/A/team13/...`
   "remoteLed": "OFF"
 }
 ```
+
 Note : `source` vaut `"simulated"` sur Wokwi ou `"real"` avec le capteur HC-SR04 physique (configurable via `#define SIMULATION_MODE` dans `esp32/src/main.ino`).
 
 ---
@@ -80,6 +143,7 @@ smart-project/
 ├── documentation/   # Rapports, diagrammes et captures (wokwi.png, terminal.mosquito.png)
 └── README.md
 ```
+
 ---
 
 ## Simulation Wokwi
@@ -111,7 +175,3 @@ smart-project/
 - **Rôles applicatifs :**
   - `ADMIN` : Gestion des utilisateurs, configuration et envoi de commandes distantes.
   - `USER` : Consultation des mesures, graphiques et alertes.
-````[cite: 1]
-
-
-
