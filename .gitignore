@@ -17,3 +17,7 @@ build/
 # Operating system
 .DS_Store
 Thumbs.db
+
+# ESP32 and Mosquitto secrets/data
+esp32/password_file
+mosquitto.db
