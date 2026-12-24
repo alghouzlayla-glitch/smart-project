@@ -1,32 +1,149 @@
-#include <ESP32Servo.h>
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <ArduinoJson.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
 
-// Broches ESP32
-const int TRIG_PIN   = 5;   // GPIO 5 (D5)
-const int ECHO_PIN   = 18;  // GPIO 18 (D18)
+// ===================== CONFIGURATION WI-FI & MQTT =====================
+const char* ssid        = "TON_WIFI";           
+const char* password    = "TON_MDP_WIFI";        
 
-const int LED_GREEN  = 19;  // GPIO 19 (D19) - NORMAL (< 50 %)
-const int LED_ORANGE = 21;  // GPIO 21 (D21) - WARNING (50 % - 79 %)
-const int LED_RED    = 22;  // GPIO 22 (D22) - CRITICAL (>= 80 %)
-const int LED_BLUE   = 23;  // GPIO 23 (D23) - LED Bleue (ajoutée)
-const int BUZZER_PIN = 15;  // GPIO 15 (D15) - Alerte sonore
-const int PIR_PIN    = 34;  // GPIO 34 (D34) - Capteur de mouvement PIR
-const int SERVO_PIN  = 35;  // GPIO 13 (D13) - Servomoteur SG90 / MG90S
+const char* mqtt_server = "TON_IP_BROKER";  
+const int   mqtt_port   = 1883;
+const char* mqtt_user   = "esp32_bin01";     
+const char* mqtt_pass   = "TON_MDP_ESP32";       
 
-// Paramètres
-const float BIN_HEIGHT_CM = 30.0;            // Hauteur intérieure de ta poubelle (en cm)
-const unsigned long LID_OPEN_TIME_MS = 3000; // Temps d'ouverture du couvercle (3 secondes)
+const char* device_id       = "BIN_01";
+const char* topic_telemetry = "kit-esp32/13/A/team13/telemetry";
+const char* topic_status    = "kit-esp32/13/A/team13/status";
+const char* topic_command   = "kit-esp32/13/A/team13/command";
 
-Servo lidServo;
+// ===================== BROCHES RÉELLES ESP32 =====================
+const int LCD_SDA    = 25;
+const int LCD_SCL    = 26;
+
+const int TRIG_PIN   = 12;
+const int ECHO_PIN   = 13;
+
+const int LED_GREEN  = 19;
+const int LED_ORANGE = 21;
+const int LED_RED    = 22;
+const int LED_BLUE   = 23;  // LED commandée à distance depuis le Backend/React
+
+const int BUZZER_PIN = 18;
+
+// ===================== PARAMÈTRES =====================
+const float HAUTEUR_POUBELLE_CM        = 25.0;
+const unsigned long MEASURE_INTERVAL   = 200;
+const unsigned long MQTT_SEND_INTERVAL = 2000; // Envoi MQTT toutes les 2 secondes
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+WiFiClient espClient;
+PubSubClient client(espClient);
+
 bool blueLedState = false;
-bool lidIsOpen = false;
-unsigned long lidOpenedAt = 0;
+unsigned long lastMeasureTime = 0;
+unsigned long lastMqttTime = 0;
+
+String etatActuel = "VERT";
+String dernierEtatAffiche = "";
+int dernierPourcent = -1;
+int compteurVert = 0;
+
+// ===================== CONNEXION WI-FI (CORRIGÉE) =====================
+void setup_wifi() {
+  delay(10);
+  Serial.println();
+  Serial.print("Connexion au Wi-Fi : ");
+  Serial.println(ssid);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect(true);
+  delay(1000);
+  WiFi.begin(ssid, password);
+
+  int essais = 0;
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+    essais++;
+    if (essais % 20 == 0) {
+      Serial.print(" [code=");
+      Serial.print(WiFi.status());
+      Serial.println("]");
+    }
+  }
+  Serial.println("\nWi-Fi connecté ! IP : " + WiFi.localIP().toString());
+}
+
+// ===================== RÉCEPTION COMMANDE DISTANTE (LED BLEUE) =====================
+void callback(char* topic, byte* payload, unsigned int length) {
+  String message;
+  for (unsigned int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+  message.trim();
+  Serial.print("Commande reçue [");
+  Serial.print(topic);
+  Serial.print("] : ");
+  Serial.println(message);
+
+  String cmd = message;
+  cmd.toUpperCase();
+
+  if (cmd == "ON" || message.indexOf("\"ON\"") != -1 || message.indexOf("\"on\"") != -1) {
+    blueLedState = true;
+    digitalWrite(LED_BLUE, HIGH);
+    Serial.println("-> LED Bleue (D23) ALLUMÉE");
+  } else if (cmd == "OFF" || message.indexOf("\"OFF\"") != -1 || message.indexOf("\"off\"") != -1) {
+    blueLedState = false;
+    digitalWrite(LED_BLUE, LOW);
+    Serial.println("-> LED Bleue (D23) ÉTEINTE");
+  }
+}
+
+// ===================== RECONNEXION MQTT + LWT =====================
+void reconnect() {
+  while (!client.connected()) {
+    Serial.print("Connexion au broker MQTT...");
+    String clientId = "ESP32-Team13A-" + String(random(0xffff), HEX);
+
+    bool connected = client.connect(
+      clientId.c_str(),
+      mqtt_user,
+      mqtt_pass,
+      topic_status,
+      1,
+      true,
+      "offline"
+    );
+
+    if (connected) {
+      Serial.println(" connecté !");
+      client.publish(topic_status, "online", true);
+      client.subscribe(topic_command);
+      Serial.print("Abonné à : ");
+      Serial.println(topic_command);
+    } else {
+      Serial.print(" échec, rc=");
+      Serial.print(client.state());
+      Serial.println(" -> nouvelle tentative dans 5s");
+      delay(5000);
+    }
+  }
+}
 
 void setup() {
   Serial.begin(115200);
 
+  Wire.begin(LCD_SDA, LCD_SCL);
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print("Smart Waste Init");
+
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
-  pinMode(PIR_PIN, INPUT);
 
   pinMode(LED_GREEN, OUTPUT);
   pinMode(LED_ORANGE, OUTPUT);
@@ -34,24 +151,30 @@ void setup() {
   pinMode(LED_BLUE, OUTPUT);
   pinMode(BUZZER_PIN, OUTPUT);
 
-  // Tout éteindre au démarrage
   digitalWrite(LED_GREEN, LOW);
   digitalWrite(LED_ORANGE, LOW);
   digitalWrite(LED_RED, LOW);
   digitalWrite(LED_BLUE, LOW);
   digitalWrite(BUZZER_PIN, LOW);
 
-  // Initialisation du servomoteur sur D13
-  lidServo.setPeriodHertz(50);
-  lidServo.attach(SERVO_PIN, 500, 2400);
-  lidServo.write(0); // Couvercle fermé au démarrage
+  setup_wifi();
+  client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(callback);
 
-  Serial.println("=== TEST ULTRASON + PIR + SERVO + 4 LEDS + BUZZER ===");
-  Serial.println("Astuce : tape ON ou OFF dans le Moniteur serie pour la LED Bleue.");
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Smart Waste Pret");
+  delay(800);
+  lcd.clear();
 }
 
 void loop() {
-  // Commande rapide de la LED Bleue depuis le Moniteur série (ON / OFF)
+  if (!client.connected()) {
+    reconnect();
+  }
+  client.loop();
+
+  // Commande locale optionnelle via le Moniteur série (ON / OFF)
   if (Serial.available() > 0) {
     String cmd = Serial.readStringUntil('\n');
     cmd.trim();
@@ -59,94 +182,110 @@ void loop() {
     if (cmd == "ON") {
       blueLedState = true;
       digitalWrite(LED_BLUE, HIGH);
-      Serial.println("-> LED Bleue (D23) : ON");
     } else if (cmd == "OFF") {
       blueLedState = false;
       digitalWrite(LED_BLUE, LOW);
-      Serial.println("-> LED Bleue (D23) : OFF");
     }
   }
 
-  // 0. Lecture du capteur PIR (HIGH = mouvement détecté) + commande du servomoteur
-  int motionDetected = digitalRead(PIR_PIN);
   unsigned long now = millis();
+  if (now - lastMeasureTime >= MEASURE_INTERVAL) {
+    lastMeasureTime = now;
 
-  if (motionDetected == HIGH) {
-    if (!lidIsOpen) {
-      lidServo.write(90); // Tourne à 90° -> Couvercle ouvert
-      lidIsOpen = true;
-      Serial.println(">>> PIR : MOUVEMENT ! -> Servomoteur OUVERT (90 deg)");
+    digitalWrite(TRIG_PIN, LOW);
+    delayMicroseconds(2);
+    digitalWrite(TRIG_PIN, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(TRIG_PIN, LOW);
+
+    long duration = pulseIn(ECHO_PIN, HIGH, 20000);
+    if (duration == 0) return;
+
+    float distance = duration * 0.034 / 2.0;
+    if (distance < 1.0 || distance > 200.0) return;
+
+    float niveauRempli = HAUTEUR_POUBELLE_CM - distance;
+    if (niveauRempli < 0) niveauRempli = 0;
+    if (niveauRempli > HAUTEUR_POUBELLE_CM) niveauRempli = HAUTEUR_POUBELLE_CM;
+
+    int pourcentage = (int)((niveauRempli / HAUTEUR_POUBELLE_CM) * 100.0);
+
+    // Logique de seuils + compteur anti-retour au vert par erreur
+    if (etatActuel == "VERT") {
+      compteurVert = 0;
+      if (distance <= 7.0) {
+        etatActuel = "PLEINE !";
+        tone(BUZZER_PIN, 2000, 150);
+      } else if (distance <= 14.0) {
+        etatActuel = "JAUNE";
+      }
+    } else if (etatActuel == "JAUNE") {
+      if (distance <= 7.0) {
+        compteurVert = 0;
+        etatActuel = "PLEINE !";
+        tone(BUZZER_PIN, 2000, 150);
+      } else if (distance > 17.0) {
+        compteurVert++;
+        if (compteurVert >= 5) {
+          etatActuel = "VERT";
+          compteurVert = 0;
+        }
+      } else {
+        compteurVert = 0;
+      }
+    } else if (etatActuel == "PLEINE !") {
+      if (distance > 17.0) {
+        compteurVert++;
+        if (compteurVert >= 5) {
+          etatActuel = "VERT";
+          compteurVert = 0;
+        }
+      } else if (distance > 8.5) {
+        compteurVert = 0;
+        etatActuel = "JAUNE";
+      } else {
+        compteurVert = 0;
+      }
     }
-    lidOpenedAt = now; // Réinitialise le délai tant qu'il y a du mouvement
-  }
 
-  if (lidIsOpen && (now - lidOpenedAt >= LID_OPEN_TIME_MS)) {
-    lidServo.write(0); // Retour à 0° -> Couvercle fermé
-    lidIsOpen = false;
-    Serial.println(">>> Plus de mouvement -> Servomoteur FERME (0 deg)");
-  }
+    digitalWrite(LED_GREEN, etatActuel == "VERT" ? HIGH : LOW);
+    digitalWrite(LED_ORANGE, etatActuel == "JAUNE" ? HIGH : LOW);
+    digitalWrite(LED_RED, etatActuel == "PLEINE !" ? HIGH : LOW);
 
-  // 1. Mesure de la distance avec le HC-SR04
-  digitalWrite(TRIG_PIN, LOW);
-  delayMicroseconds(2);
-  digitalWrite(TRIG_PIN, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(TRIG_PIN, LOW);
-
-  long duration = pulseIn(ECHO_PIN, HIGH, 30000);
-
-  if (duration == 0) {
-    Serial.print("PIR : ");
-    Serial.print(motionDetected == HIGH ? "MOUVEMENT !" : "Aucun");
-    Serial.print(" | Couvercle : ");
-    Serial.print(lidIsOpen ? "OUVERT" : "FERME");
-    Serial.println(" | Aucun echo detecte (verifie le cablage HC-SR04)");
-    delay(500);
-    return;
-  }
-
-  float distance = duration * 0.034 / 2.0;
-
-  // 2. Calcul du pourcentage de remplissage
-  int fillLevel = (int)(((BIN_HEIGHT_CM - distance) / BIN_HEIGHT_CM) * 100.0);
-  fillLevel = constrain(fillLevel, 0, 100);
-
-  // 3. Affichage dans le Moniteur série
-  Serial.print("PIR : ");
-  Serial.print(motionDetected == HIGH ? "MOUVEMENT !" : "Aucun");
-  Serial.print(" | Couvercle : ");
-  Serial.print(lidIsOpen ? "OUVERT" : "FERME");
-  Serial.print(" | Distance : ");
-  Serial.print(distance);
-  Serial.print(" cm | Remplissage : ");
-  Serial.print(fillLevel);
-  Serial.print(" % | LED Bleue : ");
-  Serial.print(blueLedState ? "ON" : "OFF");
-  Serial.print(" | Etat : ");
-
-  // 4. Allumage des LEDs et du Buzzer selon le niveau
-  digitalWrite(LED_GREEN, LOW);
-  digitalWrite(LED_ORANGE, LOW);
-  digitalWrite(LED_RED, LOW);
-  digitalWrite(BUZZER_PIN, LOW);
-
-  if (fillLevel < 50) {
-    digitalWrite(LED_GREEN, HIGH);
-    Serial.println("NORMAL (LED Verte)");
-  } else if (fillLevel < 80) {
-    digitalWrite(LED_ORANGE, HIGH);
-    Serial.println("WARNING (LED Orange)");
-  } else {
-    digitalWrite(LED_RED, HIGH);
-    Serial.println("CRITICAL (POUBELLE PLEINE -> LED Rouge + ALARME !)");
-    // Alarme sonore : 3 bips forts quand la poubelle est pleine
-    for (int i = 0; i < 3; i++) {
-      tone(BUZZER_PIN, 2000, 200);
-      delay(300);
+    if (etatActuel != dernierEtatAffiche || pourcentage != dernierPourcent) {
+      dernierEtatAffiche = etatActuel;
+      dernierPourcent = pourcentage;
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Rempli: ");
+      lcd.print(pourcentage);
+      lcd.print(" %");
+      lcd.setCursor(0, 1);
+      lcd.print(etatActuel);
     }
-    noTone(BUZZER_PIN);
-    digitalWrite(BUZZER_PIN, LOW);
-  }
 
-  delay(500); // Une mesure toutes les 0.5 s
+    // Publication MQTT vers Mosquitto & le Backend toutes les 2 secondes
+    if (now - lastMqttTime >= MQTT_SEND_INTERVAL) {
+      lastMqttTime = now;
+
+      String alertStatus = "NORMAL";
+      if (etatActuel == "JAUNE") alertStatus = "WARNING";
+      else if (etatActuel == "PLEINE !") alertStatus = "CRITICAL";
+
+      StaticJsonDocument<256> doc;
+      doc["deviceId"]  = device_id;
+      doc["timestamp"] = now / 1000;
+      doc["source"]    = "real";
+      doc["fillLevel"] = pourcentage;
+      doc["alert"]     = alertStatus;
+      doc["remoteLed"] = blueLedState ? "ON" : "OFF";
+
+      char buffer[256];
+      serializeJson(doc, buffer);
+
+      Serial.print("MQTT -> ");
+      Serial.println(buffer);
+      client.publish(topic_telemetry, buffer);
+    }
+  }
 }

@@ -5,10 +5,12 @@ const PREFIX = process.env.MQTT_PREFIX;
 let client = null;
 
 async function onTelemetry(deviceId, m) {
-  if (typeof m.binId !== 'string' || typeof m.fillLevel !== 'number'
+  const binId = m.binId || 'BIN-01';
+  if (typeof m.fillLevel !== 'number'
       || m.fillLevel < 0 || m.fillLevel > 100
       || !['real', 'simulated'].includes(m.source)) return;
-  const bin = await Bin.findOne({ binId: m.binId }).lean();
+
+  const bin = await Bin.findOne({ binId }).lean();
   if (!bin) return;
 
   await Measurement.create({
@@ -18,6 +20,7 @@ async function onTelemetry(deviceId, m) {
     source: m.source
   });
   await Bin.updateOne({ binId: bin.binId }, { fillLevel: m.fillLevel, source: m.source });
+  await Device.updateOne({ deviceId: m.deviceId || deviceId || 'esp32-01' }, { status: 'online', lastSeen: new Date() });
 
   if (m.fillLevel >= (bin.threshold || 80)) {
     const recent = await Alert.findOne({
@@ -34,9 +37,9 @@ async function onTelemetry(deviceId, m) {
 
 async function onStatus(deviceId, text) {
   const status = text === 'online' ? 'online' : 'offline';
-  await Device.updateOne({ deviceId }, { status, lastSeen: new Date() });
+  await Device.updateOne({ deviceId: deviceId || 'esp32-01' }, { status, lastSeen: new Date() });
   if (status === 'offline') {
-    await Alert.create({ binId: deviceId, createdAt: new Date(), message: 'ESP32 hors ligne' });
+    await Alert.create({ binId: deviceId || 'esp32-01', createdAt: new Date(), message: 'ESP32 hors ligne' });
   }
 }
 
@@ -49,12 +52,17 @@ exports.start = () => {
   });
   client.on('connect', () => {
     console.log('MQTT connecté');
-    client.subscribe([`${PREFIX}/+/telemetry`, `${PREFIX}/+/status`, `${PREFIX}/+/ack`]);
+    client.subscribe([
+      `${PREFIX}/+/telemetry`, `${PREFIX}/+/status`, `${PREFIX}/+/ack`,
+      `${PREFIX}/telemetry`, `${PREFIX}/status`, `${PREFIX}/ack`
+    ]);
   });
   client.on('error', e => console.error('MQTT :', e.message));
   client.on('message', async (topic, payload) => {
     try {
-      const [deviceId, type] = topic.slice(PREFIX.length + 1).split('/');
+      const parts = topic.slice(PREFIX.length + 1).split('/');
+      const deviceId = parts.length === 2 ? parts[0] : 'esp32-01';
+      const type = parts.length === 2 ? parts[1] : parts[0];
       const text = payload.toString();
       if (type === 'telemetry') await onTelemetry(deviceId, JSON.parse(text));
       else if (type === 'status') await onStatus(deviceId, text);
@@ -66,5 +74,6 @@ exports.start = () => {
 exports.sendCommand = (deviceId, body) => {
   if (!client || !client.connected) return false;
   client.publish(`${PREFIX}/${deviceId}/cmd`, JSON.stringify(body));
+  client.publish(`${PREFIX}/command`, JSON.stringify(body));
   return true;
 };

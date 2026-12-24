@@ -18,88 +18,63 @@ Système IoT complet de gestion intelligente des déchets urbains développé da
 
 ## Etat d'avancement actuel
 
-### Travaux déjà réalisés (Pôle IoT / Simulation)
+### Travaux réalisés (Pôle IoT / Matériel réel & Simulation — Membre 1)
 - **Dépôt GitHub :** Structure principale (`smart-project`) créée et poussée sur la branche `main`.
-- **Firmware ESP32 (`esp32/src/main.ino`) :** Code complet intégrant la lecture simulée/réelle, la gestion des 3 LEDs d'état locales (Verte < 50%, Orange 50–79%, Rouge >= 80%) et la communication MQTT.
-- **Validation Wokwi :** Simulation testée et validée avec publication périodique des données JSON.
-- **Broker MQTT local :** Fichier `esp32/mosquitto.conf` créé et testé.
+- **Firmware ESP32 (`esp32/src/main.ino`) :** Code complet intégrant la lecture simulée/réelle, la gestion des 3 LEDs d'état locales (Verte < 50%, Orange 50–79%, Rouge >= 80%), le buzzer, l'écran LCD I2C et la communication MQTT.
+- **Validation Wokwi :** Simulation testée et validée avec publication périodique des données JSON (`source: "simulated"`).
+- **Broker MQTT local :** Fichier `esp32/mosquitto.conf` créé, configuré et testé sur le réseau local (`10.213.146.121:1883`).
 - **Test Last Will (LWT) :** Passage automatique du statut à `online` au démarrage et à `offline` lors de la coupure vérifié.
-- **Documentation :** Captures des tests (`wokwi.png` et `terminal.mosquito.png`) ajoutées dans le dossier `documentation/`.
+- **Validation sur matériel réel (ESP32 physique) :**
+  - **Câblage complet :** Capteur ultrason HC-SR04 (`TRIG`: D12, `ECHO`: D13), écran LCD I2C (`SDA`: 25, `SCL`: 26), LEDs d'état locales, buzzer et LED bleue commandée à distance (`D23`).
+  - **Téléversement & Réseau :** Configuration Arduino IDE (`Upload Speed: 115200`, `Flash Mode: DIO`), connexion au Wi-Fi local (`Layla`) et au broker Mosquitto local (`10.213.146.121:1883`).
+  - **Télémétrie réelle :** Publication toutes les 2 secondes des vraies mesures (`deviceId: "esp32-01"`, `source: "real"`, `fillLevel`, `alert`, `remoteLed`) sur `kit-esp32/13/A/team13/telemetry`.
+- **Documentation visuelle (`documentation/`) :**
+  - Captures initiales : `wokwi.png`, `wokwi-on-off.png`, `terminal.mosquito.png`, `mosquitto-on-off.png`, `mongo-collections.png`, `mongo-indexes.png`, `mongo-timeseries-ttl.png`, `mongo-unique-email.png`.
+  - **Nouvelles captures d'intégration ajoutées :**
+    - `esp32-serial-mqtt.png` : Moniteur Série Arduino IDE (connexion Wi-Fi/MQTT et envoi des trames `source: "real"`).
+    - `backend-start.png` : Terminal Node.js (`MongoDB connecté`, `Serveur sur le port 3000`, `MQTT connecté`).
+    - `mongo-measurements-real.png` : Collection `measurements` dans MongoDB Compass filtrée sur `{"source": "real"}`.
+    - `postman-login.png`, `postman-bins.png`, `postman-led.png` : Tests des routes API (`200 OK`, JWT, données réelles et commande LED).
+    - `dashboard-online.png`, `dashboard-alert.png`, `dashboard-history.png` : Dashboard React en temps réel (`esp32-01 : online`, `BIN-01 (real)`, alerte `> 80 %` et graphique historique).
 
 ### Travaux réalisés (Pôle Backend / Base de données — Membre 2)
-
 - **Backend Node.js / Express :**
-  - Création et configuration du serveur Express.
-  - Organisation du backend en plusieurs modules : configuration, contrôleurs, modèles, middleware, routes et services.
-  - Connexion à la base de données MongoDB avec Mongoose.
-  - Développement des routes API REST pour les zones, les poubelles, les dispositifs et les utilisateurs.
-  - Gestion des mesures, des alertes, des commandes et des opérations de vidage.
-  - Mise en place des statistiques par zone et du classement des poubelles par priorité de collecte.
-  - Mise en place de la journalisation des actions avec Audit.
-
+  - Création et configuration du serveur Express (modules : config, contrôleurs, modèles, middleware, routes et services).
+  - Connexion à MongoDB avec Mongoose (`mongodb://127.0.0.1:27017/smartwaste`).
+  - Routes API REST pour les zones, poubelles, dispositifs, utilisateurs, mesures, alertes, commandes, vidages, statistiques, priorités et audit.
 - **Authentification et sécurité :**
-  - Authentification avec JWT.
-  - Hachage des mots de passe avec bcrypt.
-  - Gestion des rôles `ADMIN` et `USER`.
-  - Protection des routes avec les middlewares d'authentification et d'autorisation.
-  - Vérification des accès selon les rôles avec Postman.
-
+  - Authentification avec JWT, hachage bcrypt, gestion des rôles `ADMIN` et `USER` et protection des routes.
 - **Base de données MongoDB :**
-  - Mise en place des collections : `users`, `zones`, `devices`, `bins`, `measurements`, `alerts`, `commands`, `emptyings` et `auditlogs`.
-  - Création des index nécessaires aux recherches.
-  - Mise en place des index uniques sur `users.email` et `bins.binId`.
-  - Création de la collection Time Series `measurements`.
-  - Configuration du TTL pour conserver les mesures pendant 90 jours.
-  - Vérification des collections, des index et des données de test.
-  - Test de l'unicité des emails avec le résultat `E11000 duplicate key`.
-
-- **Intégration MQTT côté Backend :**
-  - Installation et configuration de MQTT.js.
-  - Mise en place du client MQTT dans le backend.
-  - Abonnement aux topics de télémétrie, de statut et d'accusé de réception.
-  - Enregistrement des mesures reçues dans MongoDB.
-  - Détection des dépassements de seuil et génération des alertes.
-  - Gestion des statuts `online` et `offline`.
-  - Préparation de l'envoi des commandes vers les dispositifs.
+  - Collections : `users`, `zones`, `devices`, `bins`, `measurements` (Time Series, TTL 90 jours), `alerts`, `commands`, `emptyings` et `auditlogs`.
+  - Index uniques sur `users.email` (testé avec `E11000 duplicate key`) et `bins.binId`.
+- **Intégration MQTT côté Backend (`backend/src/mqtt/client.js`) :**
+  - Abonnement aux topics avec et sans `deviceId` (`.../telemetry`, `.../status`, `.../ack`).
+  - Enregistrement automatique des vraies mesures (`source: "real"`) dans `measurements` avec `binId: "BIN-01"` par défaut.
+  - Mise à jour automatique du statut `esp32-01` à `online` et génération des alertes lors du dépassement de seuil (`>= 80 %`).
+  - Envoi des commandes distantes vers `kit-esp32/13/A/team13/command` (et `.../esp32-01/cmd`).
 
 ### Travaux réalisés (Pôle Frontend — Membre 2)
+- Application React + Vite connectée à l'API backend.
+- Pages : Connexion, Tableau de bord temps réel, Historique avec graphiques, Statistiques par zone, Administration (CRUD) et Préférences.
+- Gestion complète de l'affichage selon les rôles `ADMIN` (accès complet) et `USER` (`Tableau de bord`, `Historique`, `Préférences`).
 
-- Développement de l'application avec React et Vite.
-- Création des pages de connexion et du tableau de bord.
-- Affichage des poubelles, des mesures et des alertes.
-- Création de la page historique avec graphiques.
-- Création de la page des statistiques par zone.
-- Développement de la gestion CRUD des zones, poubelles, utilisateurs et dispositifs.
-- Création de la page des préférences utilisateur.
-- Gestion de l'affichage selon les rôles `ADMIN` et `USER`.
-- Connexion du frontend aux routes API du backend.
+### Tests et validations réalisés (Système complet)
+- ✅ **Chaîne complète validée en temps réel :** ESP32 physique → Mosquitto → Backend Node.js → MongoDB (`source: "real"`) → Dashboard React (`esp32-01 : online`).
+- ✅ **Tests API Postman :** `Login`, `Get Bins`, `Get Measurements` et `Control LED` (`200 OK`).
+- ✅ **Tests rôles `ADMIN` et `USER` :** Vérification du masquage des onglets d'administration et des accès sur le frontend et l'API.
+- ✅ **Tests matériels :** Lecture HC-SR04, mise à jour en direct de `BIN-01 (real)` et du graphique d'historique, commande LED bleue (`D23`).
+- ✅ **Build Frontend :** `npm run lint` (0 erreur) et `npm run build` (réussi).
 
-### Tests et validations réalisés (Membre 2)
 
-- Vérification du démarrage du serveur Backend.
-- Vérification de la connexion MongoDB.
-- Tests des accès ADMIN et USER avec Postman.
-- Vérification des restrictions d'accès aux routes.
-- Vérification des collections et des index MongoDB.
-- Vérification des index uniques.
-- Vérification de la collection Time Series et du TTL de 90 jours.
-- Vérification des données de test dans MongoDB.
-- Vérification du code Frontend avec `npm run lint` : aucune erreur.
-- Compilation du Frontend avec `npm run build` : réussie.
-
-### Prochaines étapes
-- **Intégration finale Backend / MQTT :** Harmonisation des topics et des formats JSON avec le firmware ESP32 et validation de la communication avec le broker.
-- **Documentation technique :** Finalisation des diagrammes UML et du rapport du projet.
-- **Validation finale :** Tests complets du système et préparation de la démonstration.
 
 ---
 
 ## Architecture technique
 
-1. **Objet connecté (Couche 1) :** ESP32, capteur ultrason HC-SR04 (ou mode simulation), 3 LEDs d'état locales (Verte, Orange, Rouge) et 1 LED commandée à distance.
-2. **Communication (Couche 2) :** Protocole MQTT (HiveMQ Cloud TLS port `8883` ou Mosquitto) avec gestion du Last Will and Testament (LWT).
+1. **Objet connecté (Couche 1) :** ESP32 physique, capteur ultrason HC-SR04, écran LCD I2C, 3 LEDs d'état locales (Verte, Jaune, Rouge), buzzer et 1 LED bleue commandée à distance (`D23`).
+2. **Communication (Couche 2) :** Protocole MQTT via Mosquitto local (port `1883`) ou HiveMQ avec gestion du Last Will and Testament (LWT).
 3. **Backend (Couche 3) :** Node.js / Express + `MQTT.js`, API REST/JSON, authentification JWT/bcrypt, gestion des rôles (`ADMIN` / `USER`).
-4. **Persistance (Couche 4) :** MongoDB (collections, index temporels, pipelines d'agrégation).
+4. **Persistance (Couche 4) :** MongoDB (collection Time Series `measurements`, TTL 90 jours, index uniques).
 5. **Frontend (Couche 5) :** React responsive, tableau de bord temps réel, graphiques historiques, alertes et commandes distantes.
 
 ---
@@ -115,63 +90,14 @@ Préfixe obligatoire : `kit-esp32/13/A/team13/...`
 | `kit-esp32/13/A/team13/status` | ESP32 -> Broker -> Backend | Etat de connexion (`online` / `offline` via Last Will LWT). |
 | `kit-esp32/13/A/team13/command` | Backend -> Broker -> ESP32 | Commande distante de la LED physique (`ON` / `OFF` ou `{"led":"ON"}`). |
 
-### Exemple de payload JSON (Télémétrie)
+### Exemple de payload JSON (Télémétrie réelle)
 
 ```json
 {
-  "deviceId": "BIN_01",
-  "timestamp": 120,
-  "source": "simulated",
-  "fillLevel": 65,
-  "alert": "WARNING",
+  "deviceId": "esp32-01",
+  "timestamp": 252,
+  "source": "real",
+  "fillLevel": 18,
+  "alert": "NORMAL",
   "remoteLed": "OFF"
 }
-```
-
-Note : `source` vaut `"simulated"` sur Wokwi ou `"real"` avec le capteur HC-SR04 physique (configurable via `#define SIMULATION_MODE` dans `esp32/src/main.ino`).
-
----
-
-## Structure du dépôt
-
-```text
-smart-project/
-├── esp32/           # Firmware ESP32 (src/main.ino), mosquitto.conf et documentation matérielle
-├── backend/         # API Node.js/Express, client MQTT, auth JWT/bcrypt et services
-├── frontend/        # Application React (dashboard temps réel, alertes, commandes)
-├── database/        # Modèles MongoDB, indexation, seed.js et documentation
-├── documentation/   # Rapports, diagrammes et captures (wokwi.png, terminal.mosquito.png)
-└── README.md
-```
-
----
-
-## Simulation Wokwi
-- Lien de la simulation : [Ouvrir le projet sur Wokwi](https://wokwi.com/projects/483750469898719233)
-
----
-
-## Commandes de test rapides (MQTT / Wokwi)
-
-1. **Lancer le broker Mosquitto local :**
-   ```bash
-   mosquitto -c esp32/mosquitto.conf -v
-   ```
-2. **Ecouter tous les messages du projet :**
-   ```bash
-   mosquitto_sub -h broker.hivemq.com -t "kit-esp32/13/A/team13/#" -v
-   ```
-3. **Tester une commande distante (allumer la LED) :**
-   ```bash
-   mosquitto_pub -h broker.hivemq.com -t "kit-esp32/13/A/team13/command" -m "ON"
-   ```
-4. **Lancer la simulation sur Wokwi** avec `esp32/src/main.ino` et vérifier que le topic `status` passe à `online`, puis à `offline` lors de l'arrêt.
-
----
-
-## Sécurité et rôles
-
-- **Variables sensibles :** Aucun mot de passe, secret JWT ou identifiant MQTT ne doit être envoyé sur Git. Utiliser un fichier `.env` local basé sur `.env.example`.
-- **Rôles applicatifs :**
-  - `ADMIN` : Gestion des utilisateurs, configuration et envoi de commandes distantes.
-  - `USER` : Consultation des mesures, graphiques et alertes.
