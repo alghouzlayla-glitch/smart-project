@@ -100,4 +100,12 @@ Préfixe obligatoire : `kit-esp32/13/A/team13/...`
   "fillLevel": 18,
   "alert": "NORMAL",
   "remoteLed": "OFF"
-}
+} 
+```
+
+---
+
+## Liens du projet (Démo & Simulation)
+
+- **Vidéo de démonstration (Google Drive) :** [Voir la vidéo de démonstration](https://drive.google.com/file/d/1dungAvicbFmY-JFdZzwLoQPLbj576Udd/view?usp=sharing)
+- **Simulation Wokwi :** [Ouvrir le projet sur Wokwi](https://wokwi.com/projects/483750469898719233)
